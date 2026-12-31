@@ -1,0 +1,40 @@
+name: Android app
+
+# Builds an installable APK and tests it. Download it from the run's "Artifacts" section.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx expo prebuild --platform android --no-install
+      - name: Build the APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+      - name: Check that encryption is in the build
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          mkdir -p /tmp/apk && unzip -q "$apk" 'lib/*' -d /tmp/apk
+          grep -rl cipher_version /tmp/apk/lib || { echo '::error::SQLCipher is missing. The diary would not be encrypted.'; exit 1; }
+          if grep -rq 'allowBackup="true"' android/app/src/main/AndroidManifest.xml; then echo '::error::Android backup is on.'; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: holly-pain-tracker-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
